@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org/). Rebuild the comp
 
 ## [Unreleased]
 
+### Fixed
+
+- A request displaced from a full queue gets its 503 at admission of the higher-priority request. Aborting that
+  request in the same inbox batch could leave the first client waiting forever, or give it an ordinary abort
+  instead of a queue error (part of #48).
+
 ## [0.4.0] - 2026-12-01
 
 The model families on Trainium2. Qwen3.8-27B, GLM-5.3 and DeepSeek-V4.1-Flash ran on a trn2.48xlarge for the first time,

@@ -507,6 +507,7 @@ class LLMEngine:
             self.host_sampling.admit(req)  # its grammar matcher and thinking-budget state (ValueError: a 400)
         displaced = self.scheduler.add(req)
         if displaced is not None:
+            req.displaced_rid = displaced.rid
             self.runner.forget(displaced)
         return req
 
