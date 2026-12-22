@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/). Rebuild the comp
 
 ## [Unreleased]
 
+### Fixed
+
+- The router counts a timeout on `/health_generate` toward `down_after`, like a stalled health poll. A single slow
+  probe no longer has a different effect on routing from a probe that answers 503 after a long prefill.
+
 ## [0.4.0] - 2026-12-01
 
 The model families on Trainium2. Qwen3.8-27B, GLM-5.3 and DeepSeek-V4.1-Flash ran on a trn2.48xlarge for the first time,

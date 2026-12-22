@@ -780,11 +780,11 @@ def build_router_app(router: Router, poll_s: float = 2.0, health_timeout_s: floa
         return await first_live("/model_info")
 
     async def each(
-        method: str, path: str, timeout: float | None, hard_503: bool = True, **kw
+        method: str, path: str, timeout: float | None, probe: bool = False, **kw
     ) -> list[httpx.Response | None]:
         """Every worker's answer to one request, sent to all at once; None for one that did not answer. A refused
-        connection marks it down, as in a request; a 503 too (a failed engine), or with hard_503 False counts toward
-        down_after as a stalled /health does (Router.note_failure)."""
+        connection marks it down, as in a request; a 503 too (a failed engine). For a generation probe,
+        a 503 or a timeout counts toward down_after as a stalled /health does (Router.note_failure)."""
 
         async def one(w: int) -> httpx.Response | None:
             try:
@@ -792,10 +792,14 @@ def build_router_app(router: Router, poll_s: float = 2.0, health_timeout_s: floa
             except httpx.ConnectError:
                 router.note_failure(w, hard=True)
                 return None
+            except httpx.TimeoutException:
+                if probe:
+                    router.note_failure(w, hard=False)
+                return None
             except httpx.HTTPError:
                 return None
             if r.status_code == 503:
-                router.note_failure(w, hard=hard_503)
+                router.note_failure(w, hard=not probe)
             return r
 
         return list(await asyncio.gather(*(one(w) for w in range(len(router.workers)))))
@@ -843,7 +847,7 @@ def build_router_app(router: Router, poll_s: float = 2.0, health_timeout_s: floa
         generated, and "busy" names it."""
         from .native import HEALTH_GENERATE_TIMEOUT_S
 
-        rs = await each("GET", "/health_generate", HEALTH_GENERATE_TIMEOUT_S + 10, hard_503=False)
+        rs = await each("GET", "/health_generate", HEALTH_GENERATE_TIMEOUT_S + 10, probe=True)
         ok = [r is not None and r.status_code == 200 for r in rs]
         for w, good in enumerate(ok):
             if good:

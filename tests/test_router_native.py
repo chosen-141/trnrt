@@ -204,6 +204,41 @@ def test_health_generate_follows_every_worker():
     _run([_native_worker(0), _native_worker(1, health_busy=True)], busy)
 
 
+def test_timed_out_generation_probes_count_toward_down_after(monkeypatch):
+    """One timeout leaves a warm engine in place, a run of them takes it out, and a busy reply brings it back."""
+    import httpx
+
+    async def check(c, router) -> None:
+        request = httpx.AsyncClient.request
+        stalled = True
+
+        async def send(client, method, url, **kw):
+            if stalled and url in (router.workers[1] + "/health_generate", router.workers[1] + "/get_load"):
+                raise httpx.ReadTimeout("worker took too long")
+            return await request(client, method, url, **kw)
+
+        monkeypatch.setattr(httpx.AsyncClient, "request", send)
+        # Load sampling is not a health probe.
+        await c.get("/get_load")
+        assert router.fails == [0, 0]
+        r = await c.get("/health_generate")
+        assert r.json() == {"status": "degraded", "down": [router.workers[1]], "busy": []}
+        assert router.fails == [0, 1] and router.up == [True, True]
+        stalled = False
+        await c.get("/health_generate")
+        assert router.fails == [0, 0]
+        stalled = True
+        for _ in range(router.down_after):
+            await c.get("/health_generate")
+        assert router.up == [True, False] and router.fails == [0, router.down_after]
+        stalled = False
+        r = await c.get("/health_generate")
+        assert r.json()["busy"] == [router.workers[1]]
+        assert router.up == [True, True] and router.fails == [0, 0]
+
+    _run([_native_worker(0), _native_worker(1, health_busy=True)], check, {"down_after": 2})
+
+
 def test_abort_request_reaches_every_worker():
     """A rid's request is on one worker, which the router need not know: every worker gets the abort. A malformed abort
     is refused as the workers refuse it."""
