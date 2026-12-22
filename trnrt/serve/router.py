@@ -1045,7 +1045,12 @@ def build_router_app(router: Router, poll_s: float = 2.0, health_timeout_s: floa
         raw, _ = await _json_object(http)
         for w in sorted(router._live(), key=lambda i: (router.load[i], i)):
             try:
-                r = await client.post(router.workers[w] + path, content=raw, headers=_JSON_HEADERS)
+                # A token count has a single reply. Bound the whole attempt, even if the worker trickles bytes.
+                r = await asyncio.wait_for(
+                    client.post(router.workers[w] + path, content=raw, headers=_JSON_HEADERS), health_timeout_s
+                )
+            except TimeoutError:
+                continue
             except httpx.ConnectError:
                 router.note_failure(w, hard=True)
                 continue

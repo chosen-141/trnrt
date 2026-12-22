@@ -369,6 +369,48 @@ def test_a_body_that_is_not_a_json_object_is_answered_400_and_reaches_no_worker(
     asyncio.run(main())
 
 
+def test_a_stalled_token_request_falls_back_without_changing_routing_state():
+    """A worker accepts the connection and never sends a response. Only the router can time it out."""
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI
+
+    from trnrt.serve.router import build_router_app
+
+    async def main():
+        ports = [_free_port() for _ in range(3)]
+        router = Router([f"http://127.0.0.1:{p}" for p in ports[:2]])
+        stalled, good = FastAPI(), _stub_worker(1)
+        release = asyncio.Event()
+        calls = []
+
+        async def hang():
+            calls.append(1)
+            await release.wait()
+
+        for route in STATELESS_ROUTES:
+            stalled.add_api_route(route, hang, methods=["POST"])
+        app = build_router_app(router, poll_s=0, health_timeout_s=0.25)
+        servers, tasks = await _start([(stalled, ports[0]), (good, ports[1]), (app, ports[2])])
+        try:
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{ports[2]}", timeout=4) as client:
+                body = {"prompt": "count me"}
+                for path in STATELESS_ROUTES:
+                    response = await client.post(path, json=body)
+                    assert response.json() == {"worker": 1, "body": body}
+                assert len(calls) == len(STATELESS_ROUTES)
+                assert router.up == [True, True] and router.load == [0, 0] and not router.sessions
+                good.state.status = 503
+                response = await client.post("/tokenize", json=body)
+                assert response.status_code == 503 and router.up == [True, False]
+        finally:
+            release.set()
+            await _stop(servers, tasks)
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize("path", STATELESS_ROUTES)
 def test_tokenize_and_detokenize_go_to_a_live_worker_and_change_no_routing_state(path):
     """STATELESS_ROUTES go to the least loaded live worker and touch no prefix tree, no session and no load count: a
