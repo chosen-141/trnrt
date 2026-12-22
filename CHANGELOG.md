@@ -5,6 +5,10 @@ and versions follow [Semantic Versioning](https://semver.org/). Rebuild the comp
 
 ## [Unreleased]
 
+### Fixed
+
+- Reading the production log directory for `/v1/stats` no longer blocks the event loop serving tokens.
+
 ## [0.4.0] - 2026-12-01
 
 The model families on Trainium2. Qwen3.8-27B, GLM-5.3 and DeepSeek-V4.1-Flash ran on a trn2.48xlarge for the first time,

@@ -317,6 +317,33 @@ def test_the_dashboard_is_one_self_contained_page(app):
     assert "http://" not in page and "https://" not in page and "<script src" not in page and "<link" not in page
 
 
+def test_a_slow_production_log_directory_does_not_hold_up_health(app, monkeypatch, tmp_path):
+    """Hold a real stats request inside the log lookup. The same event loop must still answer /health."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv(PL.ENV, str(tmp_path))
+    client = app(ScriptedEngine(PLAIN), name="engine-8001")
+    entered, release = threading.Event(), threading.Event()
+    status = PL.ProdLog.status
+
+    def blocked(log):
+        entered.set()
+        assert release.wait(10)
+        return status(log)
+
+    monkeypatch.setattr(PL.ProdLog, "status", blocked)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        stats_request = pool.submit(client.get, "/v1/stats")
+        try:
+            assert entered.wait(5)
+            assert pool.submit(client.get, "/health").result(timeout=3).status_code == 200
+            assert not stats_request.done()
+        finally:
+            release.set()
+        assert stats_request.result(timeout=5).json()["gauges"]["prod"]["on"]
+
+
 def test_the_production_log_through_the_server(app, monkeypatch, tmp_path):
     monkeypatch.setenv(PL.ENV, str(tmp_path))
     from trnrt.serve import api

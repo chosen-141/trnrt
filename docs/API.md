@@ -92,6 +92,9 @@ is first come, first served, with no queue limit.
 | `GET /v1/stats` | the router | every engine's answer, as `{"engines": [{"url", "up", "stats"}], "router": ...}`; with `?engine=i`, engine i's alone, with a `router` block naming the engines |
 | `GET /dashboard` | each engine, and the router | one self-contained page (no CDN) that draws `/v1/stats` every 2 s. The router's shows one engine at a time, with a link to each (`?engine=i`) |
 
+The engine reads the production log directory in a worker thread. A slow filesystem can delay the statistics
+response while the event loop continues to serve health checks and deliver tokens.
+
 The times are measured inside the engine, from when it receives a request (after the chat template and tokenization)
 to its last token, so they exclude the client's network round trip. A choice that a `stop_regex` match ends is
 recorded as a stop, here, in the production log and in `/metrics`, though the server ends it by aborting the engine

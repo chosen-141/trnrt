@@ -1973,8 +1973,8 @@ def build_app(
 
     def live_gauges() -> dict:
         """GET /v1/stats's live state. kv_pages_used and kv_pages_total are the router's tie-break between engines
-        (metrics.kv_pages); the rest is the scheduler, the speculation, the scheduling settings, the prompt token cache
-        and the production log. Read without the engine thread: counts and settings only, nothing changed."""
+        (metrics.kv_pages); the rest is the scheduler, the speculation, the scheduling settings and the prompt token cache.
+        Read without the engine thread: counts and settings only, nothing changed."""
         used, total = kv_pages(engine)
         gauges: dict = {"kv_pages_used": used, "kv_pages_total": total}
         spec = spec_stats(engine)
@@ -1994,7 +1994,6 @@ def build_app(
             tp=cfg.tp,
             scheduling=dataclasses.asdict(sch) if sch is not None else None,
             prompt_cache=prompt_cache.stats() if prompt_cache is not None else {"on": False},
-            prod=loop_.prodlog.status() if loop_.prodlog is not None else {"on": False},
             stats_errors=loop_.stats_errors,
         )
         return gauges
@@ -2004,7 +2003,15 @@ def build_app(
         """The live gauges, and request rates and percentiles over recent windows, a 30-minute series and the recent
         requests (serve/stats.py), computed in a worker thread: sorting up to stats.RING records must not hold the
         event loop that delivers every stream's tokens."""
-        return JSONResponse(await asyncio.to_thread(loop_.stats.snapshot, live_gauges()))
+        gauges = live_gauges()
+        prodlog = loop_.prodlog
+
+        def snapshot():
+            # status lists today's directory and stats each file. A slow disk must not stall the streams either.
+            gauges["prod"] = prodlog.status() if prodlog is not None else {"on": False}
+            return loop_.stats.snapshot(gauges)
+
+        return JSONResponse(await asyncio.to_thread(snapshot))
 
     @app.get("/dashboard")
     async def dashboard():
