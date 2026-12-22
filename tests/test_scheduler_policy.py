@@ -157,6 +157,54 @@ def test_lpm_admits_the_longest_cached_prefix_first():
     assert order(make(max_seqs=1, budget=64))[0] == ["blk", "cold", "hot"]  # the control: arrival order
 
 
+@pytest.mark.parametrize("recurrent", [True, False])
+def test_lpm_does_not_split_or_refresh_a_waiting_prefix(recurrent):
+    sched = policy(make(), policy="lpm", recurrent=recurrent)
+    radix = sched.radix
+    leaf = radix.insert([1] * 12, sched.pool.alloc(3)).node
+    radix.insert([2] * 4, sched.pool.alloc(1))
+    before = radix.root.last_access, leaf.last_access
+    cold = Request("first", [3] * 9, SamplingParams())
+    partial = Request("second", [1] * 8 + [9], SamplingParams())
+    cold.arrival_time, partial.arrival_time = 1.0, 2.0
+    sched.waiting = deque([cold, partial])
+    for _ in range(2):
+        sched._order_waiting()
+        # A recurrent request cannot resume mid-edge without a checkpoint.
+        assert list(sched.waiting) == ([cold, partial] if recurrent else [partial, cold])
+        assert leaf.parent is radix.root
+        assert (radix.root.last_access, leaf.last_access) == before
+    assert radix.evict(1) == 3  # the older edge is still first in eviction order
+
+
+def test_lpm_breaks_new_ties_by_arrival_after_a_hit_disappears():
+    sched = policy(make(), policy="lpm", recurrent=False)
+    early = Request("early", [1] * 5, SamplingParams())
+    late = Request("late", [2] * 5, SamplingParams())
+    early.arrival_time, late.arrival_time = 1.0, 2.0
+    sched.radix.insert([2] * 4, sched.pool.alloc(1))
+    sched.waiting = deque([early, late])
+    sched._order_waiting()
+    assert list(sched.waiting) == [late, early]
+    sched.radix.evict(1)
+    sched._order_waiting()
+    assert list(sched.waiting) == [early, late]
+
+
+@pytest.mark.parametrize("recurrent", [True, False])
+def test_lpm_score_matches_admission_at_and_between_checkpoints(recurrent):
+    sched = policy(make(), policy="lpm", recurrent=recurrent)
+    ids = list(range(20))
+    sched.radix.insert(ids, sched.pool.alloc(5))
+    for pages in (2, 5):
+        assert sched.radix.attach_checkpoint(ids, pages, pages)
+    for prompt in (ids, ids[:13], ids[:12] + [99] * 8, [99] * 20):
+        for limit in range(7):
+            score = sched.radix.resumable_pages(prompt, limit, recurrent=recurrent)
+            match, _ = sched._match(prompt, limit)
+            assert score == match.num_pages
+
+
 def test_lpm_past_its_queue_limit_returns_to_arrival_order():
     """Above LPM_MAX_QUEUE waiting requests lpm stops matching prefixes and orders by arrival; a
     queue an earlier round sorted by cache hits does not stay in that order."""

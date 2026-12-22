@@ -556,9 +556,14 @@ class Scheduler:
                 # Arrival order, as documented: the queue may still be in an earlier round's cache-hit order.
                 self.waiting = deque(sorted(self.waiting, key=lambda r: r.arrival_time))
                 return
-            ps = c.page_size
-            hit = {id(r): self._match(r.token_ids, self._prompt_pages(r, ps))[0].num_pages for r in self.waiting}
-            self.waiting = deque(sorted(self.waiting, key=lambda r: -hit[id(r)]))
+
+            def lpm_key(req: Request) -> tuple[int, float]:
+                pages = self.radix.resumable_pages(
+                    req.token_ids, self._prompt_pages(req, c.page_size), recurrent=c.recurrent
+                )
+                return -pages, req.arrival_time
+
+            self.waiting = deque(sorted(self.waiting, key=lpm_key))
             return
         self.waiting = deque(sorted(self.waiting, key=self._wait_key))
 

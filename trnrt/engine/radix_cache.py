@@ -193,6 +193,39 @@ class RadixCache:
                 node.importance = importance
             node = node.parent  # type: ignore[assignment]
 
+    def _edge_pages(self, child: RadixNode, ids: list[int], i: int, limit: int) -> int:
+        """Number of whole pages on this edge matching ids[i:], up to limit."""
+        ps = self.page_size
+        count = min(len(child.pages), limit)
+        for n in range(count):
+            if child.key[n * ps : (n + 1) * ps] != ids[i + n * ps : i + (n + 1) * ps]:
+                return n
+        return count
+
+    def resumable_pages(self, ids: list[int], max_pages: int, *, recurrent: bool) -> int:
+        """Score a waiting prompt without splitting edges or refreshing eviction order.
+
+        A KV-only match can end partway along an edge. A recurrent model can resume only at a
+        checkpoint on a fully matched node.
+        """
+        ps = self.page_size
+        limit = min(max_pages, len(ids) // ps)
+        node = self.root
+        matched = checkpoint = 0
+        while matched < limit:
+            i = matched * ps
+            child = node.children.get(self._page_key(ids, i))
+            if child is None:
+                break
+            n = self._edge_pages(child, ids, i, limit - matched)
+            matched += n
+            if n < len(child.pages):
+                break
+            node = child
+            if node.ckpt is not None:
+                checkpoint = matched
+        return checkpoint if recurrent else matched
+
     def match_prefix(self, ids: list[int], max_pages: int | None = None) -> MatchResult:
         """Longest page-aligned cached prefix of `ids`, at most `max_pages` pages.
 
@@ -209,12 +242,8 @@ class RadixCache:
             child = node.children.get(self._page_key(ids, i))
             if child is None:
                 break
-            n = 0
             child_pages = len(child.pages)
-            while n < child_pages and len(pages) + n < limit:
-                if child.key[n * ps : (n + 1) * ps] != ids[i + n * ps : i + (n + 1) * ps]:
-                    break
-                n += 1
+            n = self._edge_pages(child, ids, i, limit - len(pages))
             if n < child_pages:
                 child = self._split(child, n)
             child.last_access = now
