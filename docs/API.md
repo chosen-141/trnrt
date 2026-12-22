@@ -184,7 +184,9 @@ chat endpoint. `count_tokens` refuses it too.
 ## Tokenize and detokenize
 
 `/tokenize` and `/detokenize` (also under `/v1`) do not run the model, and the router sends them to any live
-engine.
+engine. For these routes and `/v1/messages/count_tokens`, each engine gets the health check timeout (5 seconds
+by default) to return the whole response. On timeout the router tries the next live engine. It returns 503 if
+none answers. A timed out token count does not move a session to another engine.
 
 | Endpoint | Request | Response |
 |---|---|---|
