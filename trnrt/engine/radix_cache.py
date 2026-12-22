@@ -388,6 +388,17 @@ class RadixCache:
 
     # -- eviction -----------------------------------------------------------------
 
+    def clear(self) -> None:
+        """Drop the idle engine's prefixes without copying them back to the host tier."""
+        offload, self.offload = self.offload, None
+        try:
+            self.evict(self.total_pages())
+        finally:
+            self.offload = offload
+        # Unlike a normal eviction, a flush must leave no recomputation debt. The root survives even when
+        # the last leaf was evicted before this flush, and a matching insert would inherit its old tail.
+        self.root.tail_evicted, self.root.tail_pages = 0, ()
+
     def evict(self, num_pages: int) -> int:
         """Free at least `num_pages` pages from unlocked leaves, in eviction order (_key), if possible."""
         heap = [(self._key(n), id(n), n) for n in self._leaves() if n.lock_ref == 0]

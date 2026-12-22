@@ -228,3 +228,47 @@ def test_lru_keeps_its_order_key_and_records_nothing():
     rc.evict(2)
     parent = rc.match_prefix([3] * 4).node
     assert (parent.tail_evicted, parent.tail_pages) == (0, ())
+
+
+@pytest.mark.parametrize("already_empty", [False, True])
+def test_flush_forgets_tlru_history_even_after_the_last_eviction(already_empty):
+    """After a flush, reinserting one page of a long prefix must be as cheap to evict as on a cold start."""
+    from trnrt.engine.engine import LLMEngine
+
+    engine = object.__new__(LLMEngine)
+    engine.host_tier = None
+    pool = PagePool(64)
+    rc = engine.radix = RadixCache(pool, PS, "tlru", {"threshold": 10, "next_prompt_estimate": 2})
+    rc.insert([1] * 12, pool.alloc(3))
+    if already_empty:
+        assert rc.evict(3) == 3
+    copies = []
+    rc.offload = lambda *args: copies.append(args)
+    engine.flush_cache()
+    assert rc.total_pages() == 0 and not copies
+
+    rc.insert([1] * 4, pool.alloc(1))
+    rc.insert([2] * 4, pool.alloc(1))
+    rc.evict(1)
+    assert [copy[0] for copy in copies] == [[1] * 4]
+
+
+def test_failed_flush_restores_offloading(monkeypatch):
+    from trnrt.engine.engine import LLMEngine
+
+    engine = object.__new__(LLMEngine)
+    engine.host_tier = None
+    rc, _ = tree()
+    engine.radix = rc
+    copies = []
+    rc.offload = lambda *args: copies.append(args)
+
+    def fail(_count):
+        raise RuntimeError("eviction failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rc, "evict", fail)
+        with pytest.raises(RuntimeError, match="eviction failed"):
+            engine.flush_cache()
+    rc.evict(1)
+    assert len(copies) == 1

@@ -537,9 +537,7 @@ class LLMEngine:
         """Drop every cached prefix (device pages and the host cache)."""
         if self.host_tier is not None:
             self.host_tier.clear()
-        offload, self.radix.offload = self.radix.offload, None
-        self.radix.evict(self.radix.total_pages())
-        self.radix.offload = offload
+        self.radix.clear()
 
     def close_session(self, session_id: str) -> bool:
         """/close_session: drop the session's prefix references (nothing is freed)."""

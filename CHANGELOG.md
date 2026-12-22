@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/). Rebuild the comp
 
 ## [Unreleased]
 
+### Fixed
+
+- A cache flush now clears `tlru`'s evicted tails, so a reinserted prefix has the same eviction priority as on a
+  cold start. A failed eviction no longer leaves host offloading disabled (part of #48).
+
 ## [0.4.0] - 2026-12-01
 
 The model families on Trainium2. Qwen3.8-27B, GLM-5.3 and DeepSeek-V4.1-Flash ran on a trn2.48xlarge for the first time,
