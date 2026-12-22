@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import threading
 import time
@@ -158,24 +159,28 @@ class ProdLog:
             t.join(timeout)
 
     def status(self) -> dict:
-        """GET /v1/stats's view of it: where it writes, today's files, and what was written, dropped and failed."""
+        """Today's log segments and counters for /v1/stats. Paths and exception text stay in the engine log."""
         day = utc_day(self.clock())
         d = os.path.join(self.root, day)
         files = {}
         try:
-            for n in sorted(os.listdir(d)):
-                files[n] = os.path.getsize(os.path.join(d, n))
+            entries = sorted(os.listdir(d))
         except OSError:
-            pass
+            entries = []
+        for name in entries:
+            if re.fullmatch(r"(requests|gauges)(?:[.][0-9]+)?[.]jsonl(?:[.]gz)?", name):
+                # A segment may have rotated since listdir. Still report the others.
+                with contextlib.suppress(OSError):
+                    files[name] = os.path.getsize(os.path.join(d, name))
         return {
             "on": True,
-            "dir": self.root,
+            "dir": None,
             "day": day,
             "files": files,
             "written": dict(self.written),
             "dropped": dict(self.dropped),
             "write_errors": self.write_errors,
-            "last_error": self.last_error,
+            "last_error": "See the engine log for details." if self.last_error else None,
             "queued": self.q.qsize(),
         }
 

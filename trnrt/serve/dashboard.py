@@ -312,7 +312,7 @@ function prod(d) {
   const dropped = Object.values(p.dropped || {}).reduce((a, b) => a + b, 0);
   $("prod").innerHTML = `<div class="row">
       <span><b class="ok">Recording: on</b></span>
-      <span>directory <span class="mono">${esc(p.dir)}/${esc(p.day)}</span></span>
+      <span>UTC day <span class="mono">${esc(p.day)}</span></span>
       <span>written ${big(p.written.requests)} requests · ${big(p.written.gauges)} gauges</span>
       <span class="${dropped ? "bad" : ""}">dropped ${dropped}</span>
       <span class="${p.write_errors ? "bad" : ""}">write errors ${p.write_errors}</span>

@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org/). Rebuild the comp
 
 ## [Unreleased]
 
+### Fixed
+
+- `/v1/stats` and the dashboard keep the production log's directory and raw errors local to the engine.
+  `gauges.prod.dir` is now null. The UTC day, segment sizes, queue and error counts remain available.
+
 ## [0.4.0] - 2026-12-01
 
 The model families on Trainium2. Qwen3.8-27B, GLM-5.3 and DeepSeek-V4.1-Flash ran on a trn2.48xlarge for the first time,
