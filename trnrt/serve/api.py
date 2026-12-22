@@ -423,6 +423,15 @@ class EngineLoop:
             post(sub.out.put_nowait, ("error", f"request refused: {e!r}", 500))
             self._failed("error", sub.metrics)
         else:
+            # Settle displacement in inbox order. An abort later in this batch can leave no work to step,
+            # or answer the displaced request as an ordinary abort before a step sees its error.
+            if req.displaced_rid is not None:
+                gone = self.streams.get(req.displaced_rid)
+                if gone is not None and gone.req.error is not None:
+                    del self.streams[req.displaced_rid]
+                    status, message = gone.req.error
+                    gone.loop.call_soon_threadsafe(gone.out.put_nowait, ("error", message, status, True))
+                    self._failed("displaced", gone.metrics)
             self.streams[sub.rid] = _Stream(
                 req, sub.loop, sub.out, metrics=sub.metrics, stream=sub.stream, at_arrival=at_arrival, logs=sub.logs
             )
@@ -575,11 +584,6 @@ class EngineLoop:
                 with_lp = req.params.logprobs is not None
                 # With logprobs on, only the tokens whose logprobs are recorded go out, so every token carries its own.
                 ready = len(out) if finished or not with_lp else min(len(out), len(req.logprobs))
-                if finished and req.error is not None:  # ended unserved: displaced from a full queue
-                    batch.setdefault(st.loop, []).append((st.out, ("error", req.error[1], req.error[0], True)))
-                    del self.streams[rid]
-                    self._failed("displaced", st.metrics)
-                    continue
                 if ready > st.sent or finished:
                     new = out[st.sent : ready]
                     handed += len(new)

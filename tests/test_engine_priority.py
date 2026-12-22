@@ -66,6 +66,7 @@ def test_a_full_queue_refuses_or_displaces_through_the_engine_and_frees_what_it_
         eng.add_request([10, 11, 12], sp, priority=0)  # no better than the worst waiting
     high = eng.add_request([10, 11, 12], sp, priority=9)
     gone = low[1]  # the newer of the two worst
+    assert high.displaced_rid == gone.rid
     assert gone.status is Status.FINISHED and gone.error == (503, DISPLACED) and gone.finish_reason == "abort"
     drain(eng)
     check_done(eng, [*running, low[0], high])

@@ -47,6 +47,7 @@ class QueueEngine(ScriptedEngine):
             self.parked.append(req)
         elif len(self.parked) >= self.limit:
             gone = self.parked.pop(0)
+            req.displaced_rid = gone.rid
             gone.status, gone.finish_reason, gone.error = Status.FINISHED, "abort", (503, DISPLACED)
         return req
 
@@ -208,3 +209,48 @@ def test_the_router_passes_a_queue_full_503_on_and_keeps_the_engine_up():
                 lp.stop()
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize("cancel", ["replacement", "all", "both"])
+def test_displacement_survives_an_abort_in_the_same_inbox_batch(cancel):
+    """Queue all messages before admission returns. No engine step will run to notice the displaced request."""
+    import asyncio
+    import threading
+
+    from trnrt.engine.request import SamplingParams
+    from trnrt.serve.api import EngineLoop
+
+    release = threading.Event()
+
+    class PausedQueue(QueueEngine):
+        def add_request(self, *args, **kwargs):
+            assert release.wait(10)
+            return super().add_request(*args, **kwargs)
+
+    async def run():
+        engine = PausedQueue(PLAIN, Scheduling(priority_scheduling=True), limit=1)
+        loop = EngineLoop(engine)
+        try:
+            low = loop.submit([1], SamplingParams(max_new_tokens=1), priority=0)
+            high = loop.submit([2], SamplingParams(max_new_tokens=1), priority=9)
+            if cancel == "all":
+                loop.abort_all()
+            else:
+                if cancel == "both":
+                    loop.abort(low.rid)
+                loop.abort(high.rid)
+            release.set()
+            # A successful flush acknowledges the entire batch, including the abort.
+            assert (await asyncio.wait_for(loop.flush(10).fut, 10))[0]
+            assert low.out.get_nowait()[0] == "accepted"
+            assert low.out.get_nowait() == ("error", DISPLACED, 503, True)
+            assert high.out.get_nowait()[0] == "accepted"
+            assert high.out.get_nowait() == ("tokens", [], "abort", None)
+            assert low.out.empty() and high.out.empty()
+            assert loop.stats.failed_kinds.get("displaced") == 1
+            assert not loop.streams
+        finally:
+            release.set()
+            loop.stop()
+
+    asyncio.run(run())
