@@ -92,6 +92,9 @@ is first come, first served, with no queue limit.
 | `GET /v1/stats` | the router | every engine's answer, as `{"engines": [{"url", "up", "stats"}], "router": ...}`; with `?engine=i`, engine i's alone, with a `router` block naming the engines |
 | `GET /dashboard` | each engine, and the router | one self-contained page (no CDN) that draws `/v1/stats` every 2 s. The router's shows one engine at a time, with a link to each (`?engine=i`) |
 
+When recording is on, `gauges.prod` reports the UTC day, log segment sizes and counters. Its `dir` is null and
+`last_error` points to the engine log on a failure. Look there for the path and the operating system's message.
+
 The times are measured inside the engine, from when it receives a request (after the chat template and tokenization)
 to its last token, so they exclude the client's network round trip. A choice that a `stop_regex` match ends is
 recorded as a stop, here, in the production log and in `/metrics`, though the server ends it by aborting the engine

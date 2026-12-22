@@ -317,6 +317,46 @@ def test_the_dashboard_is_one_self_contained_page(app):
     assert "http://" not in page and "https://" not in page and "<script src" not in page and "<link" not in page
 
 
+def test_production_log_status_keeps_paths_and_os_errors_local(app, monkeypatch, tmp_path, caplog):
+    """A failed mkdir reports an error and the counters over HTTP. The path belongs in the engine log."""
+    from trnrt.serve import api
+
+    root = tmp_path / "private-engine-directory"
+    root.write_text("not a directory")
+    monkeypatch.setenv(PL.ENV, str(root))
+    eng = ScriptedEngine(PLAIN)
+    client = app(eng)
+    (lp,) = [lp for lp in api._LOOPS if lp.engine is eng]
+    _wait(lambda: lp.prodlog.last_error is not None)
+    response = client.get("/v1/stats")
+    assert response.status_code == 200
+    prod = response.json()["gauges"]["prod"]
+    assert prod["on"] and prod["write_errors"] >= 1
+    assert str(root) in caplog.text
+    assert str(root) not in response.text and lp.prodlog.last_error not in response.text
+    assert prod["dir"] is None and "engine log" in prod["last_error"]
+    assert "p.dir" not in client.get("/dashboard").text
+
+
+def test_production_log_status_lists_only_log_segments(tmp_path):
+    """File sizes stay useful through rotation. Ignore unrelated names and temporary gzip output."""
+    now = time.time()
+    day = tmp_path / PL.utc_day(now)
+    day.mkdir()
+    files = {"requests.jsonl": 7, "gauges.1.jsonl": 4, "requests.12.jsonl.gz": 2}
+    for name, size in files.items():
+        (day / name).write_bytes(b"x" * size)
+    for name in ("notes.txt", "requests.private.jsonl", "requests.2.jsonl.gz.tmp", "other.jsonl"):
+        (day / name).touch()
+    log = PL.ProdLog(str(tmp_path), clock=lambda: now)
+    try:
+        status = log.status()
+        assert status["files"] == files
+        assert status["last_error"] is None and status["dir"] is None
+    finally:
+        log.close()
+
+
 def test_the_production_log_through_the_server(app, monkeypatch, tmp_path):
     monkeypatch.setenv(PL.ENV, str(tmp_path))
     from trnrt.serve import api
